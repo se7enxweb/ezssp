@@ -1,7 +1,7 @@
 {
     "name": "se7enxweb/ezssp",
     "description": "Subtree Skeleton Publisher copies a skeleton node tree to a given node via workflow event. Great for savy developers!",
-    "type": "ezpublish-legacy-extension",
+    "type": "exponential-extension",
     "license": "GPL-2.0-or-later",
     "authors": [
 	{
@@ -22,9 +22,10 @@
     ],
     "minimum-stability": "dev",
     "require": {
-        "se7enxweb/ezpublish-legacy-installer": "*"
+        "se7enxweb/exponential-legacy-installer": "^2.2.6"
     },
     "extra": {
+        "exponential-extension-name": "ezssp",
         "ezpublish-legacy-extension-name": "ezssp"
     }
 }
