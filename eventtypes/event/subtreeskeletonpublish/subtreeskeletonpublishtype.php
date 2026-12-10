@@ -31,7 +31,7 @@ class SubtreeSkeletonPublishType extends eZWorkflowEventType
 
     function __construct()
     {
-        $this->eZWorkflowEventType( 'subtreeskeletonpublish', ezpI18n::tr( 'extension/ezssp', 'Subtree Skeleton Publisher' ) );
+        parent::__construct( 'subtreeskeletonpublish', ezpI18n::tr( 'extension/ezssp', 'Subtree Skeleton Publisher' ) );
         // limit workflows which use this event to be used only on the post-publish trigger
         $this->setTriggerTypes( array( 'content' => array( 'publish' => array( 'after' ) ) ) );
 
@@ -320,8 +320,14 @@ class SubtreeSkeletonPublishType extends eZWorkflowEventType
         }
 
         $this->copySkeleton( $object, $event );
-        $this->addOwnerLocation( $object, $event );
-        $this->assignRoles( $object, $event );
+        if ( self::setting( 'AddOwnerLocation', 'enabled' ) === 'enabled' )
+        {
+            $this->addOwnerLocation( $object, $event );
+        }
+        if ( self::setting( 'AssignRoles', 'enabled' ) === 'enabled' )
+        {
+            $this->assignRoles( $object, $event );
+        }
 
         unset( $GLOBALS[$recursionProtect] );
         return eZWorkflowType::STATUS_ACCEPTED;
@@ -404,12 +410,36 @@ class SubtreeSkeletonPublishType extends eZWorkflowEventType
     function copySkeleton( $object, $event )
     {
         $projectNode = $object->attribute( 'main_node' );
-        $this->ownerID = $object->attribute( 'owner_id' );
+        // ezssp.ini [SkeletonSettings] Owner: object_owner (the owner of the published object) or publisher (the user
+        // who published it)
+        $this->ownerID = self::setting( 'Owner', 'object_owner' ) === 'publisher'
+            ? eZUser::currentUserID() : $object->attribute( 'owner_id' );
 
         $skeletonNodeID = $this->attributeDecoder( $event, 'skeleton_node_id' );
         $skeletonNode = eZContentObjectTreeNode::fetch( $skeletonNodeID );
+        if ( !$skeletonNode instanceof eZContentObjectTreeNode || !$projectNode instanceof eZContentObjectTreeNode )
+        {
+            return;
+        }
 
+        // CopyMode: children (the skeleton's subtree, the default) or node (the skeleton node itself, without its subtree)
+        if ( self::setting( 'CopyMode', 'children' ) === 'node' )
+        {
+            $db = eZDB::instance();
+            $db->begin();
+            $newNode = $this->copyNode( $skeletonNode, $projectNode, $skeletonNode );
+            $this->oldNodeIDToNewObjectIDMap[$skeletonNode->attribute( 'node_id' )] = $newNode->attribute( 'contentobject_id' );
+            $db->commit();
+            return;
+        }
         $this->copyChildrenRecursive( $skeletonNode, $projectNode );
+    }
+
+    /** An ezssp.ini [SkeletonSettings] value, or the default. */
+    static function setting( $name, $default )
+    {
+        $ini = eZINI::instance( 'ezssp.ini' );
+        return $ini->hasVariable( 'SkeletonSettings', $name ) ? $ini->variable( 'SkeletonSettings', $name ) : $default;
     }
 
      /*
@@ -476,10 +506,10 @@ class SubtreeSkeletonPublishType extends eZWorkflowEventType
     function copyNode( $sourceNode, $targetParentNode, $sourceParentNode )
     {
         $sourceParentObject = $sourceParentNode->attribute( 'object' );
-        $tagetParentObject = $targetParentNode->attribute( 'object' );
+        $targetParentObject = $targetParentNode->attribute( 'object' );
         $object = $sourceNode->attribute( 'object' );
 
-        $sectionID = $tagetParentObject->attribute( 'section_id' );
+        $sectionID = $targetParentObject->attribute( 'section_id' );
         if ( $object->attribute( 'section_id' ) != $sourceParentObject->attribute( 'section_id' ) )
         {
             $sectionID = $object->attribute( 'section_id' );
@@ -520,7 +550,8 @@ class SubtreeSkeletonPublishType extends eZWorkflowEventType
                    'version'   => $curVersion ) );
 
         // Update "priority" and "is_invisible" attribute for the newly created node.
-        $newNode = $newObject->attribute( 'main_node' );
+        // the object as published (the copy in memory does not know its new main node)
+        $newNode = eZContentObject::fetch( $newObject->attribute( 'id' ) )->attribute( 'main_node' );
         $newNode->setAttribute( 'priority', $sourceNode->attribute( 'priority' ) );
         $newNode->store();
         eZContentObjectTreeNode::updateNodeVisibility( $newNode, $targetParentNode );
